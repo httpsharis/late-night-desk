@@ -576,7 +576,8 @@
       /* ---------------------------------------------------------
          3. BOTANICAL MESH & LUMINOUS MICRO-PARTICLE BUILDERS
       --------------------------------------------------------- */
-      const mPos = [], mNrm = [], mCol = [], mAo = [], mSpec = [], mIdx = [];
+      const mPos = [], mNrm = [], mCol = [], mAo = [], mSpec = [], mUv = [], mKind = [], mIdx = [];
+      const dewSpecs = [];
       const ptPos = [], ptNrm = [], ptCol = [], ptBurst = [], ptBurstCol = [], ptAo = [], ptSize = [], ptSeed = [], ptKind = [];
 
       function hexToRgb(hex) {
@@ -718,6 +719,8 @@
             mCol.push(0.16, 0.42, 0.16);
             mAo.push(0.75);
             mSpec.push(0.2);
+            mUv.push(iu / cSegU, iv / cSegV);
+            mKind.push(0.0);
           }
         }
         for (let iv = 0; iv < cSegV; iv++) {
@@ -802,6 +805,17 @@
                 mCol.push(col[0], col[1], col[2]);
                 mAo.push(ao);
                 mSpec.push(0.22 + 0.78 * edge);
+                mUv.push(uVal, v * 0.5 + 0.5);
+                mKind.push(1.0);
+
+                // Real 3D refractive water dewdrop resting on upper petal curves
+                if (!isBud && size >= 0.18 && layer >= 0.35 && uVal >= 0.50 && uVal <= 0.88 && Math.abs(v) <= 0.72 && pC.y > 0.0 && dewSpecs.length < 44 && rand() < 0.058) {
+                  if (dewSpecs.every(d => d.pos.distanceToSquared(pC) > 0.0020)) {
+                    const nDew = n.clone();
+                    if (nDew.dot(lookDir) < 0) nDew.negate();
+                    dewSpecs.push({ pos: pC.clone(), nrm: nDew, rad: randRange(0.0085, 0.0138) });
+                  }
+                }
 
                 // Sparkle micro-stipples right on curled velvet lips & tiny morning dewdrops!
                 if (addParticles && (edge > 0.35 || (uVal > 0.42 && rand() < 0.28))) {
@@ -855,6 +869,8 @@
             mCol.push(c[0], c[1], c[2]);
             mAo.push(0.65 + 0.35 * u);
             mSpec.push(0.35);
+            mUv.push(u, v * 0.5 + 0.5);
+            mKind.push(2.0);
           }
         }
         for (let iu = 0; iu < segU; iu++) {
@@ -895,6 +911,8 @@
             mCol.push(sageDark[0], sageDark[1], sageDark[2]);
             mAo.push(0.72 + 0.25 * t);
             mSpec.push(0.2);
+            mUv.push(0.5, 0.5);
+            mKind.push(0.0);
             for (let i = 0; i <= segR; i++) {
               const a = (i / segR) * Math.PI * 2;
               vTmp.set(Math.cos(a) * rad, Math.sin(a * 2) * 0.003, Math.sin(a) * rad * 0.88).applyMatrix4(dummy.matrix);
@@ -904,6 +922,8 @@
               mCol.push(c[0], c[1], c[2]);
               mAo.push(0.86 + 0.14 * t);
               mSpec.push(0.35);
+              mUv.push(0.5 + 0.5 * Math.cos(a), 0.5 + 0.5 * Math.sin(a));
+              mKind.push(0.0);
               if (i < segR) mIdx.push(bVert, bVert + 1 + i, bVert + 2 + i);
             }
           }
@@ -942,6 +962,8 @@
           mCol.push(1.0, 0.96, 0.72); // warm golden center eye
           mAo.push(1.1);
           mSpec.push(0.8);
+          mUv.push(0.5, 0.5);
+          mKind.push(0.0);
 
           const c = rand() < 0.72 ? wCol : pCol;
           for (let p = 0; p < 5; p++) {
@@ -955,6 +977,8 @@
               mCol.push(c[0], c[1], c[2]);
               mAo.push(1.05);
               mSpec.push(0.65);
+              mUv.push(0.5 + (k === 1 ? 0.45 : 0.25), 0.5);
+              mKind.push(0.0);
             }
             const o = bVert + 1 + p * 3;
             mIdx.push(bVert, o, o + 1, bVert, o + 1, o + 2);
@@ -1082,6 +1106,8 @@
       bGeo.setAttribute('color', new THREE.Float32BufferAttribute(mCol, 3));
       bGeo.setAttribute('aAo', new THREE.Float32BufferAttribute(mAo, 1));
       bGeo.setAttribute('aSpec', new THREE.Float32BufferAttribute(mSpec, 1));
+      bGeo.setAttribute('aLeafUv', new THREE.Float32BufferAttribute(mUv, 2));
+      bGeo.setAttribute('aKind', new THREE.Float32BufferAttribute(mKind, 1));
       bGeo.setIndex(mIdx);
 
       const roseMat = new THREE.ShaderMaterial({
@@ -1089,6 +1115,8 @@
           uOpacity: { value: 0.0 },
           uUnfurl: { value: 0.0 },
           uTime: { value: 0.0 },
+          uVelSway: { value: new THREE.Vector2(0, 0) },
+          uHoldBloom: { value: 0.0 },
           uSunDir: { value: new THREE.Vector3(-0.55, 0.76, 0.56).normalize() }
         },
         transparent: true,
@@ -1098,30 +1126,42 @@
           attribute vec3 color;
           attribute float aAo;
           attribute float aSpec;
+          attribute vec2 aLeafUv;
+          attribute float aKind;
 
           uniform float uUnfurl;
           uniform float uTime;
+          uniform vec2 uVelSway;
+          uniform float uHoldBloom;
 
           varying vec3 vCol;
           varying vec3 vNrm;
           varying vec3 vViewPos;
+          varying vec3 vWorldPos;
           varying float vAo;
           varying float vSpec;
+          varying vec2 vLeafUv;
+          varying float vKind;
 
           void main() {
             vCol = color;
             vAo = aAo;
             vSpec = aSpec;
+            vLeafUv = aLeafUv;
+            vKind = aKind;
 
-            // 4D gentle bloom expand + breathing breeze
+            // 4D gentle bloom expand + breathing breeze + finger inertia stem flex
             float sc = mix(0.65, 1.0, uUnfurl);
             vec3 pos = vec3(position.x * sc, mix(-0.18, position.y, uUnfurl), position.z * sc);
 
-            float topW = smoothstep(-0.2, 0.9, pos.y);
-            pos.x += sin(uTime * 1.1 + pos.y * 2.4 + pos.z * 1.8) * 0.011 * topW * uUnfurl;
-            pos.z += cos(uTime * 0.9 + pos.x * 2.4) * 0.009 * topW * uUnfurl;
+            float topW = smoothstep(-0.22, 0.85, pos.y);
+            vec3 radialOut = normalize(vec3(pos.x, max(0.05, pos.y + 0.18), pos.z) + vec3(0.0001));
+            pos += radialOut * (0.042 * uHoldBloom * topW * uUnfurl);
+            pos.x += (sin(uTime * 1.1 + pos.y * 2.4 + pos.z * 1.8) * 0.011 + uVelSway.x * 0.38) * topW * uUnfurl;
+            pos.z += (cos(uTime * 0.9 + pos.x * 2.4) * 0.009 + uVelSway.y * 0.32) * topW * uUnfurl;
 
             vNrm = normalize(normalMatrix * normal);
+            vWorldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
             vec4 mv = modelViewMatrix * vec4(pos, 1.0);
             vViewPos = -mv.xyz;
             gl_Position = projectionMatrix * mv;
@@ -1129,13 +1169,18 @@
         `,
         fragmentShader: `
           uniform float uOpacity;
+          uniform float uTime;
+          uniform float uHoldBloom;
           uniform vec3 uSunDir;
 
           varying vec3 vCol;
           varying vec3 vNrm;
           varying vec3 vViewPos;
+          varying vec3 vWorldPos;
           varying float vAo;
           varying float vSpec;
+          varying vec2 vLeafUv;
+          varying float vKind;
 
           void main() {
             vec3 N = normalize(vNrm);
@@ -1143,16 +1188,49 @@
             vec3 V = normalize(vViewPos);
             vec3 L = normalize(uSunDir);
 
+            vec3 microCol = vCol;
+            float microSpec = vSpec;
+
+            if (vKind > 0.5 && vKind < 1.5) {
+              // Rose petals: radiating botanical micro-veins + velvety cellular nap
+              float uP = vLeafUv.x;
+              float vP = vLeafUv.y - 0.5;
+              float fanAng = atan(vP * 0.92, max(uP + 0.14, 0.05));
+              float vPrimary = 0.5 + 0.5 * sin(fanAng * 34.0 + uP * 7.5);
+              float vFine = 0.5 + 0.5 * sin(fanAng * 78.0 - uP * 14.0 + vP * 6.0);
+              float vein = mix(vPrimary, vFine, 0.45) * smoothstep(0.08, 0.40, uP) * (1.0 - 0.40 * smoothstep(0.86, 1.0, uP));
+
+              float velvetCell = sin(uP * 125.0 + vFine * 2.2) * cos(vP * 140.0 + vPrimary * 2.0);
+              N = normalize(N + vec3(velvetCell * 0.055, (vein - 0.5) * 0.075, -velvetCell * 0.045));
+
+              microCol *= mix(0.91, 1.07, vein * 0.72);
+              microCol += vec3(0.04, 0.005, 0.01) * velvetCell * (0.35 + 0.65 * uP);
+              microSpec = clamp(vSpec + (1.0 - vein) * 0.14, 0.0, 1.0);
+            } else if (vKind > 1.5) {
+              // Emerald rose foliage: midrib + pinnate herringbone veins + waxy sheen
+              float uL = vLeafUv.x;
+              float vL = abs(vLeafUv.y - 0.5) * 2.0;
+              float midrib = exp(-pow(vL / 0.07, 2.0));
+              float sideVein = pow(0.5 + 0.5 * sin((uL * 8.5 - vL * 2.1) * 3.14159), 6.0) * smoothstep(0.08, 0.25, vL);
+              float lvMask = clamp(midrib * 0.85 + sideVein * 0.55, 0.0, 1.0);
+              N = normalize(N + vec3(0.0, lvMask * 0.08, 0.0));
+              microCol = mix(microCol, microCol * vec3(1.18, 1.24, 0.92), lvMask * 0.55);
+              microSpec = clamp(vSpec + 0.24 * smoothstep(0.15, 0.85, uL), 0.0, 1.0);
+            }
+
+            // Rolling golden-hour dappled sunbeam sweep
+            float dapple = 0.89 + 0.13 * sin(vWorldPos.x * 3.4 + vWorldPos.y * 2.1 - uTime * 0.62) * cos(vWorldPos.z * 2.9 + uTime * 0.44);
+            float holdGlow = 1.0 + uHoldBloom * 0.10;
+
             float ndl = dot(N, L);
             float wrap = max(0.0, (ndl + 0.56) / 1.56);
-            float diff = max(ndl, 0.0);
-            float velvetRim = pow(1.0 - abs(dot(N, V)), 2.3);
-            float backSubsurface = pow(max(dot(-V, L), 0.0), 2.4) * 0.28;
+            float diff = max(ndl, 0.0) * dapple;
+            float velvetRim = pow(1.0 - abs(dot(N, V)), 2.25);
+            float backSubsurface = pow(max(dot(-V, L), 0.0), 2.4) * 0.30;
 
-            vec3 lit = vCol * vAo * (0.48 + 0.46 * wrap + 0.28 * diff);
-            // Rich velvety rim highlight along curled crimson rose petal edges
-            lit += vCol * velvetRim * (0.38 + 0.48 * vSpec);
-            lit += vec3(1.0, 0.82, 0.78) * (velvetRim * 0.18 * vSpec + backSubsurface * vSpec) * vAo;
+            vec3 lit = microCol * vAo * (0.46 + 0.44 * wrap * dapple + 0.30 * diff) * holdGlow;
+            lit += microCol * velvetRim * (0.36 + 0.48 * microSpec) * (0.9 + 0.15 * holdGlow);
+            lit += vec3(1.0, 0.84, 0.78) * (velvetRim * 0.19 * microSpec + backSubsurface * microSpec) * vAo * dapple;
 
             gl_FragColor = vec4(clamp(lit, 0.0, 1.0), uOpacity);
           }
@@ -1160,6 +1238,94 @@
       });
       const botanicalMesh = new THREE.Mesh(bGeo, roseMat);
       scene.add(botanicalMesh);
+
+      // Real 3D Refractive Water Dewdrops beaded on sunlit crimson petals
+      let dewMat = null, dewMesh = null;
+      if (dewSpecs.length > 0) {
+        const dewGeo = new THREE.SphereGeometry(1.0, 14, 10);
+        dewMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uOpacity: { value: 0.0 },
+            uUnfurl: { value: 0.0 },
+            uTime: { value: 0.0 },
+            uVelSway: { value: new THREE.Vector2(0, 0) },
+            uHoldBloom: { value: 0.0 },
+            uSunDir: { value: new THREE.Vector3(-0.55, 0.76, 0.56).normalize() }
+          },
+          transparent: true,
+          depthWrite: false,
+          vertexShader: `
+            uniform float uUnfurl;
+            uniform float uTime;
+            uniform vec2 uVelSway;
+            uniform float uHoldBloom;
+
+            varying vec3 vNrm;
+            varying vec3 vViewPos;
+
+            void main() {
+              vec3 anchor = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+              vec3 offset = (instanceMatrix * vec4(position, 0.0)).xyz;
+
+              float sc = mix(0.65, 1.0, uUnfurl);
+              vec3 cPos = vec3(anchor.x * sc, mix(-0.18, anchor.y, uUnfurl), anchor.z * sc);
+
+              float topW = smoothstep(-0.22, 0.85, cPos.y);
+              vec3 radialOut = normalize(vec3(cPos.x, max(0.05, cPos.y + 0.18), cPos.z) + vec3(0.0001));
+              cPos += radialOut * (0.042 * uHoldBloom * topW * uUnfurl);
+              cPos.x += (sin(uTime * 1.1 + cPos.y * 2.4 + cPos.z * 1.8) * 0.011 + uVelSway.x * 0.38) * topW * uUnfurl;
+              cPos.z += (cos(uTime * 0.9 + cPos.x * 2.4) * 0.009 + uVelSway.y * 0.32) * topW * uUnfurl;
+
+              vec3 finalPos = cPos + offset * mix(0.45, 1.0, uUnfurl);
+              vec3 instNrm = normalize(mat3(instanceMatrix) * normal);
+              vNrm = normalize(normalMatrix * instNrm);
+              vec4 mv = modelViewMatrix * vec4(finalPos, 1.0);
+              vViewPos = -mv.xyz;
+              gl_Position = projectionMatrix * mv;
+            }
+          `,
+          fragmentShader: `
+            uniform float uOpacity;
+            uniform vec3 uSunDir;
+
+            varying vec3 vNrm;
+            varying vec3 vViewPos;
+
+            void main() {
+              vec3 N = normalize(vNrm);
+              vec3 V = normalize(vViewPos);
+              vec3 L = normalize(uSunDir);
+              vec3 H = normalize(L + V);
+              vec3 H2 = normalize(normalize(vec3(0.35, -0.65, 0.45)) + V);
+
+              float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.8);
+              float specSun = pow(max(dot(N, H), 0.0), 84.0) * 2.1;
+              float caustic = pow(max(dot(N, H2), 0.0), 28.0) * 0.68;
+
+              vec3 glassTint = mix(vec3(0.42, 0.03, 0.07), vec3(1.0, 0.88, 0.78), fresnel * 0.72);
+              vec3 col = glassTint + vec3(1.0, 0.96, 0.90) * (specSun + caustic);
+              float alpha = clamp(0.26 + fresnel * 0.68 + specSun * 0.90 + caustic * 0.50, 0.0, 0.96) * uOpacity;
+
+              gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
+            }
+          `
+        });
+        dewMesh = new THREE.InstancedMesh(dewGeo, dewMat, dewSpecs.length);
+        const dDummy = new THREE.Object3D();
+        const dUp = new THREE.Vector3(0, 1, 0);
+        const dQuat = new THREE.Quaternion();
+        for (let i = 0; i < dewSpecs.length; i++) {
+          const ds = dewSpecs[i];
+          dDummy.position.copy(ds.pos).addScaledVector(ds.nrm, ds.rad * 0.30);
+          dQuat.setFromUnitVectors(dUp, ds.nrm);
+          dDummy.quaternion.copy(dQuat);
+          dDummy.scale.set(ds.rad, ds.rad * 0.72, ds.rad);
+          dDummy.updateMatrix();
+          dewMesh.setMatrixAt(i, dDummy.matrix);
+        }
+        dewMesh.instanceMatrix.needsUpdate = true;
+        scene.add(dewMesh);
+      }
 
       // Luminous Micro-Stipple & Dewdrop Sparkles Shader
       const pGeo = new THREE.BufferGeometry();
@@ -1176,6 +1342,8 @@
       const pUniforms = {
         uTime: { value: 0 },
         uAssemble: { value: 0 },
+        uVelSway: { value: new THREE.Vector2(0, 0) },
+        uHoldBloom: { value: 0.0 },
         uPxRatio: { value: Math.min(window.devicePixelRatio || 1, 2.0) },
         uViewHeight: { value: window.innerHeight }
       };
@@ -1195,6 +1363,8 @@
 
           uniform float uTime;
           uniform float uAssemble;
+          uniform vec2 uVelSway;
+          uniform float uHoldBloom;
           uniform float uPxRatio;
           uniform float uViewHeight;
 
@@ -1222,9 +1392,11 @@
             vec3 bPos = vec3(aBurst.x * cs - aBurst.z * sn, aBurst.y, aBurst.x * sn + aBurst.z * cs);
             vec3 pos = mix(bPos, position, ease);
 
-            float topW = smoothstep(-0.2, 0.9, pos.y) * ease;
-            pos.x += sin(uTime * 1.1 + pos.y * 2.4 + pos.z * 1.8) * 0.011 * topW;
-            pos.z += cos(uTime * 0.9 + pos.x * 2.4) * 0.009 * topW;
+            float topW = smoothstep(-0.22, 0.85, pos.y) * ease;
+            vec3 radialOut = normalize(vec3(pos.x, max(0.05, pos.y + 0.18), pos.z) + vec3(0.0001));
+            pos += radialOut * (0.042 * uHoldBloom * topW);
+            pos.x += (sin(uTime * 1.1 + pos.y * 2.4 + pos.z * 1.8) * 0.011 + uVelSway.x * 0.38) * topW;
+            pos.z += (cos(uTime * 0.9 + pos.x * 2.4) * 0.009 + uVelSway.y * 0.32) * topW;
 
             vec4 mv = modelViewMatrix * vec4(pos, 1.0);
             float burstBoost = mix(1.45, 1.0, ease);
@@ -1355,28 +1527,240 @@
       ));
 
       /* ---------------------------------------------------------
-         7. 360° FINGER ORBIT CONTROLS + INERTIA + PINCH ZOOM
+         6B. PROCEDURAL ACOUSTIC SOUNDSCAPE & PAPER RUSTLE ENGINE
+      --------------------------------------------------------- */
+      const audio = {
+        ctx: null,
+        master: null,
+        ambFilter: null,
+        ambGain: null,
+        rustleFilterA: null,
+        rustleFilterB: null,
+        rustleGain: null,
+        chimeBus: null,
+        ready: false,
+        dragEnergy: 0,
+        lastBreathSigh: 0
+      };
+
+      function makeCrinkleBuffer(ctx, secs = 2.6) {
+        const len = Math.floor(ctx.sampleRate * secs);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        let brown = 0, pink0 = 0, pink1 = 0, pink2 = 0;
+        for (let i = 0; i < len; i++) {
+          const w = Math.random() * 2 - 1;
+          pink0 = 0.997 * pink0 + w * 0.029;
+          pink1 = 0.985 * pink1 + w * 0.032;
+          pink2 = 0.950 * pink2 + w * 0.048;
+          brown = 0.992 * brown + w * 0.08;
+          const crisp = Math.random() < 0.008 ? (Math.random() * 2 - 1) * 0.55 : 0;
+          const sample = (pink0 + pink1 + pink2) * 0.48 + brown * 0.22 + crisp;
+          const edge = Math.min(1, i / 800, (len - 1 - i) / 800);
+          data[i] = Math.max(-1, Math.min(1, sample * edge * 0.65));
+        }
+        return buf;
+      }
+
+      function unlockAudio() {
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          if (!audio.ctx) {
+            const ctx = new AC();
+            audio.ctx = ctx;
+
+            const master = ctx.createGain();
+            master.gain.setValueAtTime(0.0001, ctx.currentTime);
+            master.connect(ctx.destination);
+            audio.master = master;
+
+            const dly = ctx.createDelay(1.0);
+            dly.delayTime.value = 0.34;
+            const dlyFb = ctx.createGain();
+            dlyFb.gain.value = 0.36;
+            const dlyLp = ctx.createBiquadFilter();
+            dlyLp.type = 'lowpass';
+            dlyLp.frequency.value = 1650;
+            const dlyWet = ctx.createGain();
+            dlyWet.gain.value = 0.28;
+            dly.connect(dlyLp);
+            dlyLp.connect(dlyFb);
+            dlyFb.connect(dly);
+            dlyLp.connect(dlyWet);
+            dlyWet.connect(master);
+
+            audio.chimeBus = ctx.createGain();
+            audio.chimeBus.gain.value = 0.65;
+            audio.chimeBus.connect(master);
+            audio.chimeBus.connect(dly);
+
+            // Warm Dreamcore Dmaj9 Velvet Pad
+            const ambFilter = ctx.createBiquadFilter();
+            ambFilter.type = 'lowpass';
+            ambFilter.frequency.value = 460;
+            ambFilter.Q.value = 0.7;
+            const ambGain = ctx.createGain();
+            ambGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+            ambFilter.connect(ambGain);
+            ambGain.connect(master);
+            ambGain.connect(dly);
+            audio.ambFilter = ambFilter;
+            audio.ambGain = ambGain;
+
+            const padVoices = [
+              { freq: 73.42, type: 'sine', amp: 0.24, det: -3 },
+              { freq: 110.00, type: 'triangle', amp: 0.11, det: 4 },
+              { freq: 164.81, type: 'sine', amp: 0.13, det: -6 },
+              { freq: 185.00, type: 'sine', amp: 0.10, det: 5 },
+              { freq: 277.18, type: 'sine', amp: 0.055, det: -4 },
+              { freq: 440.00, type: 'sine', amp: 0.032, det: 7 }
+            ];
+            for (let i = 0; i < padVoices.length; i++) {
+              const v = padVoices[i];
+              const osc = ctx.createOscillator();
+              const vg = ctx.createGain();
+              osc.type = v.type;
+              osc.frequency.value = v.freq;
+              osc.detune.value = v.det;
+              vg.gain.value = v.amp;
+              osc.connect(vg);
+              vg.connect(ambFilter);
+              osc.start();
+            }
+
+            // Tactile Kraft Paper + Silk Ribbon Rustle
+            const rSrc = ctx.createBufferSource();
+            rSrc.buffer = makeCrinkleBuffer(ctx, 2.6);
+            rSrc.loop = true;
+
+            const rHp = ctx.createBiquadFilter();
+            rHp.type = 'highpass';
+            rHp.frequency.value = 380;
+
+            const rBpA = ctx.createBiquadFilter();
+            rBpA.type = 'bandpass';
+            rBpA.frequency.value = 920;
+            rBpA.Q.value = 1.45;
+
+            const rBpB = ctx.createBiquadFilter();
+            rBpB.type = 'bandpass';
+            rBpB.frequency.value = 2850;
+            rBpB.Q.value = 2.1;
+
+            const rGain = ctx.createGain();
+            rGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+
+            rSrc.connect(rHp);
+            rHp.connect(rBpA);
+            rHp.connect(rBpB);
+            rBpA.connect(rGain);
+            rBpB.connect(rGain);
+            rGain.connect(master);
+            rSrc.start();
+
+            audio.rustleFilterA = rBpA;
+            audio.rustleFilterB = rBpB;
+            audio.rustleGain = rGain;
+            audio.ready = true;
+          }
+          if (audio.ctx.state === 'suspended') {
+            audio.ctx.resume();
+          }
+          const now = audio.ctx.currentTime;
+          audio.master.gain.setTargetAtTime(0.32, now, 0.45);
+          audio.ambGain.gain.setTargetAtTime(0.18, now, 0.90);
+        } catch (_) {}
+      }
+
+      function playResetChime() {
+        try {
+          if (!audio.ready || !audio.ctx || audio.ctx.state !== 'running') return;
+          const ctx = audio.ctx;
+          const now = ctx.currentTime;
+          const notes = [587.33, 739.99, 880.00, 1174.66];
+          for (let idx = 0; idx < notes.length; idx++) {
+            const freq = notes[idx];
+            const t0 = now + idx * 0.055;
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, t0);
+            g.gain.setValueAtTime(0.0001, t0);
+            g.gain.linearRampToValueAtTime(0.040 / (1 + idx * 0.25), t0 + 0.025);
+            g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.35);
+            osc.connect(g);
+            g.connect(audio.chimeBus);
+            osc.start(t0);
+            osc.stop(t0 + 1.45);
+          }
+        } catch (_) {}
+      }
+
+      function playHoldSigh() {
+        try {
+          if (!audio.ready || !audio.ctx || audio.ctx.state !== 'running') return;
+          const ctx = audio.ctx;
+          const now = ctx.currentTime;
+          if (now - audio.lastBreathSigh < 1.1) return;
+          audio.lastBreathSigh = now;
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(440.0, now);
+          osc.frequency.exponentialRampToValueAtTime(587.33, now + 0.55);
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.linearRampToValueAtTime(0.020, now + 0.14);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 1.15);
+          osc.connect(g);
+          g.connect(audio.chimeBus);
+          osc.start(now);
+          osc.stop(now + 1.25);
+        } catch (_) {}
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        try {
+          if (!audio.ctx) return;
+          if (document.hidden && audio.ctx.state === 'running') {
+            audio.ctx.suspend();
+          } else if (!document.hidden && audio.ready && audio.ctx.state === 'suspended') {
+            audio.ctx.resume();
+          }
+        } catch (_) {}
+      });
+
+      /* ---------------------------------------------------------
+         7. 360° FINGER ORBIT CONTROLS + INERTIA + PINCH ZOOM + HOLD
       --------------------------------------------------------- */
       const activePointers = new Map();
       let dragging = false, lastX = 0, lastY = 0, lastTap = 0, pinchPrev = 0, interacted = false;
+      let holding = false, holdStart = 0, holdMoved = 0, holdBloom = 0;
+      let swayX = 0, swayY = 0, swayVelX = 0, swayVelY = 0;
 
       stage.addEventListener('pointerdown', (e) => {
         stage.setPointerCapture(e.pointerId);
         activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         interacted = true;
+        unlockAudio();
 
         if (activePointers.size === 1) {
           const now = performance.now();
           if (now - lastTap < 280) {
             targetSph = { theta: 0.04, phi: 1.44, radius: defaultZoom() };
             velTheta = 0; velPhi = 0;
+            playResetChime();
           }
           lastTap = now;
           dragging = true;
+          holding = true;
+          holdStart = now;
+          holdMoved = 0;
           lastX = e.clientX; lastY = e.clientY;
           velTheta = 0; velPhi = 0;
         } else if (activePointers.size === 2) {
           dragging = false;
+          holding = false;
           const pts = Array.from(activePointers.values());
           pinchPrev = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
         }
@@ -1390,12 +1774,16 @@
           const dx = e.clientX - lastX;
           const dy = e.clientY - lastY;
           lastX = e.clientX; lastY = e.clientY;
+          holdMoved += Math.hypot(dx, dy);
+          if (holdMoved > 8) holding = false;
+
           const sTh = -0.0085;
           const sPh = -0.0068;
           targetSph.theta += dx * sTh;
           targetSph.phi = THREE.MathUtils.clamp(targetSph.phi + dy * sPh, 0.16, Math.PI - 0.16);
           velTheta = dx * sTh;
           velPhi = dy * sPh;
+          audio.dragEnergy = Math.max(audio.dragEnergy, Math.min(1.0, Math.hypot(dx, dy) / 28));
         } else if (activePointers.size === 2) {
           const pts = Array.from(activePointers.values());
           const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -1409,7 +1797,10 @@
       function endPtr(e) {
         activePointers.delete(e.pointerId);
         if (activePointers.size < 2) pinchPrev = 0;
-        if (activePointers.size === 0) dragging = false;
+        if (activePointers.size === 0) {
+          dragging = false;
+          holding = false;
+        }
       }
       stage.addEventListener('pointerup', endPtr);
       stage.addEventListener('pointercancel', endPtr);
@@ -1457,6 +1848,31 @@
           targetSph.theta = 0.04 + Math.sin(t * 0.38) * 0.18;
         }
 
+        // Spring-physics stem & crown flex reacting to rotation inertia
+        const targetSwX = THREE.MathUtils.clamp(-velTheta * 4.2, -0.14, 0.14);
+        const targetSwY = THREE.MathUtils.clamp(velPhi * 3.5, -0.10, 0.10);
+        swayVelX = (swayVelX + (targetSwX - swayX) * 28.0 * dt) * Math.pow(0.84, dt * 60);
+        swayVelY = (swayVelY + (targetSwY - swayY) * 28.0 * dt) * Math.pow(0.84, dt * 60);
+        swayX = THREE.MathUtils.clamp(swayX + swayVelX * dt * 10.0, -0.16, 0.16);
+        swayY = THREE.MathUtils.clamp(swayY + swayVelY * dt * 10.0, -0.12, 0.12);
+
+        // Hold-to-breathe living petal bloom
+        const wantHold = holding && (performance.now() - holdStart > 160) ? 1.0 : 0.0;
+        const prevHold = holdBloom;
+        holdBloom = THREE.MathUtils.lerp(holdBloom, wantHold, Math.min(1, dt * (wantHold > 0 ? 3.2 : 4.5)));
+        if (prevHold < 0.25 && holdBloom >= 0.25) playHoldSigh();
+
+        // Update procedural acoustic feedback
+        audio.dragEnergy *= Math.pow(0.84, dt * 60);
+        const spinSpeed = Math.min(1.0, Math.hypot(velTheta, velPhi) * 22.0 + audio.dragEnergy);
+        if (audio.ready && audio.ctx && audio.ctx.state === 'running') {
+          const nowA = audio.ctx.currentTime;
+          audio.ambFilter.frequency.setTargetAtTime(420 + Math.sin(t * 0.45) * 90 + holdBloom * 260, nowA, 0.18);
+          audio.rustleGain.gain.setTargetAtTime(spinSpeed * 0.21, nowA, 0.055);
+          audio.rustleFilterA.frequency.setTargetAtTime(780 + spinSpeed * 580, nowA, 0.08);
+          audio.rustleFilterB.frequency.setTargetAtTime(2400 + spinSpeed * 1150, nowA, 0.08);
+        }
+
         spherical.theta = THREE.MathUtils.lerp(spherical.theta, targetSph.theta, 0.14);
         spherical.phi = THREE.MathUtils.lerp(spherical.phi, targetSph.phi, 0.14);
         spherical.radius = THREE.MathUtils.lerp(spherical.radius, targetSph.radius, 0.12);
@@ -1467,6 +1883,21 @@
           focusPoint.z + spherical.radius * Math.sin(spherical.phi) * Math.cos(spherical.theta)
         );
         camera.lookAt(focusPoint);
+
+        // Rolling golden-hour studio sunbeam sweep across petals and kraft collar
+        const sunAz = -0.56 + Math.sin(t * 0.24) * 0.30;
+        const sunEl = 0.76 + Math.cos(t * 0.19) * 0.09;
+        roseMat.uniforms.uSunDir.value.set(sunAz, sunEl, 0.56).normalize();
+        keyLight.position.set(sunAz * 4.5, sunEl * 4.8, 3.2);
+        keyLight.intensity = 0.90 + 0.08 * Math.sin(t * 0.42);
+        if (dewMat) {
+          dewMat.uniforms.uSunDir.value.copy(roseMat.uniforms.uSunDir.value);
+          dewMat.uniforms.uOpacity.value = THREE.MathUtils.smoothstep(assemble, 0.55, 0.98);
+          dewMat.uniforms.uUnfurl.value = unfurl;
+          dewMat.uniforms.uTime.value = t;
+          dewMat.uniforms.uVelSway.value.set(swayX, swayY);
+          dewMat.uniforms.uHoldBloom.value = holdBloom;
+        }
 
         const coneReveal = THREE.MathUtils.smoothstep(assemble, 0.30, 0.90);
         kraftMat.opacity = coneReveal;
@@ -1480,6 +1911,8 @@
         roseMat.uniforms.uOpacity.value = rmOp;
         roseMat.uniforms.uUnfurl.value = unfurl;
         roseMat.uniforms.uTime.value = t;
+        roseMat.uniforms.uVelSway.value.set(swayX, swayY);
+        roseMat.uniforms.uHoldBloom.value = holdBloom;
         if (rmOp >= 0.99 && roseMat.transparent) {
           roseMat.transparent = false;
           roseMat.needsUpdate = true;
@@ -1488,11 +1921,24 @@
         const coneScale = 0.88 + 0.12 * coneReveal;
         bouquetGroup.scale.set(coneScale, coneScale, coneScale);
         bouquetGroup.position.y = Math.sin(t * 0.65) * 0.015;
+        bouquetGroup.rotation.z = swayX * 0.14;
+        bouquetGroup.rotation.x = swayY * 0.12;
         botanicalMesh.position.y = bouquetGroup.position.y;
+        botanicalMesh.rotation.z = bouquetGroup.rotation.z;
+        botanicalMesh.rotation.x = bouquetGroup.rotation.x;
         microPoints.position.y = bouquetGroup.position.y;
+        microPoints.rotation.z = bouquetGroup.rotation.z;
+        microPoints.rotation.x = bouquetGroup.rotation.x;
+        if (dewMesh) {
+          dewMesh.position.y = bouquetGroup.position.y;
+          dewMesh.rotation.z = bouquetGroup.rotation.z;
+          dewMesh.rotation.x = bouquetGroup.rotation.x;
+        }
 
         pUniforms.uTime.value = t;
         pUniforms.uAssemble.value = assemble;
+        pUniforms.uVelSway.value.set(swayX, swayY);
+        pUniforms.uHoldBloom.value = holdBloom;
 
         for (let i = 0; i < driftingPetals.length; i++) {
           const dp = driftingPetals[i];
